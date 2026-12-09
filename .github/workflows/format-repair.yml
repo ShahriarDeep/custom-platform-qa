@@ -1,0 +1,96 @@
+name: Sealed formatting repair
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/format-repair.yml']
+permissions:
+  contents: read
+jobs:
+  format:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: ${{ secrets.QA_SOURCE_REPOSITORY }}
+          ref: 'd5520f04f02ec38036ba469b5735868ad30cfa3a'
+          token: ${{ secrets.QA_SOURCE_TOKEN }}
+          persist-credentials: false
+          fetch-depth: 1
+          path: application
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install exact formatter
+        working-directory: application
+        run: |
+          umask 077
+          git ls-files -z > "$RUNNER_TEMP/qa-format-paths"
+          rm -rf .git
+          npm install --global --ignore-scripts pnpm@12.25.1
+          pnpm install --frozen-lockfile > "$RUNNER_TEMP/qa-format-install.log" 2>&1
+          rm -f "$RUNNER_TEMP/qa-format-install.log"
+      - name: Return authenticated encrypted formatter output
+        working-directory: application
+        env:
+          PART: ${{ matrix.part }}
+          RECIPIENT_PUBLIC: '2544e43b6d06d0286eb3494d02f27a9be85ada13e20062757e15e8d68c0db6cb954f0f49302f453aa10b36aef1e62c5b06d022e6687bc76b48c092a0f487236bb61b067ba00ad1ac63385964949ba84165a9664e4a70342d1cfa667ee7e506014d95073d2d0cf692faeaf5bb2bb481b0eb3a7bba8d564dfebc7f542b1e3aa4fec0ace2699368988d25e3bd939868e259b068d83c22f9fad1ca3e2a613ca3890626c88f5711fbbfa9c15be2fce33b10537bfc47253d0ddf12755622dde4374ecc797c130c4527c31b4de5b3c80e4a67799edf92ae37e24c442111a87a32ea5f9b96bec82e167660d4c8034c2d6639789e2edb242a7db605806e9f38a3371c5fd0'
+          SOURCE_REVISION: 'd5520f04f02ec38036ba469b5735868ad30cfa3a'
+        shell: bash
+        run: |
+          set -eu
+          umask 077
+          node --input-type=module <<'FORMAT'
+          import { readFileSync } from "node:fs";
+          import { join } from "node:path";
+          import { createHash, getDiffieHellman, createCipheriv, randomBytes } from "node:crypto";
+          import { deflateRawSync, constants } from "node:zlib";
+          import * as prettier from "prettier";
+          const hash = (value) => createHash("sha256").update(value).digest("hex");
+          try {
+            const paths = readFileSync(join(process.env.RUNNER_TEMP, "qa-format-paths"), "utf8").split("\0").filter(Boolean);
+            const part = Number(process.env.PART);
+            const records = [];
+            for (const path of paths) {
+              if (!/^(?:src\/|tests\/|scripts\/|\.github\/workflows\/|package\.json$|tsconfig\.json$|next\.config\.ts$|eslint\.config\.mjs$|prettier\.config\.mjs$)/.test(path)) continue;
+              if (path === "src/lib/storefront/approved.html" || path.startsWith("src/types/api/")) continue;
+              if (parseInt(hash(path).slice(0, 8), 16) % 6 !== part) continue;
+              const info = await prettier.getFileInfo(path, { ignorePath: [".gitignore", ".prettierignore"], withNodeModules: false, resolveConfig: true });
+              if (info.ignored || !info.inferredParser) continue;
+              const original = readFileSync(path, "utf8");
+              const config = await prettier.resolveConfig(path);
+              const formatted = await prettier.format(original, { ...config, filepath: path });
+              if (original !== formatted) records.push([path, hash(original), hash(formatted), formatted]);
+            }
+            // Only authenticated ciphertext leaves the ephemeral runner. The
+            // corresponding ephemeral private key never enters GitHub.
+            const payload = deflateRawSync(Buffer.from(JSON.stringify(records)), { strategy: constants.Z_FIXED });
+            const dh = getDiffieHellman("modp14");
+            const publicKey = dh.generateKeys("hex");
+            const shared = dh.computeSecret(process.env.RECIPIENT_PUBLIC, "hex", "hex").padStart(512, "0");
+            const key = createHash("sha256").update(shared, "ascii").digest();
+            const nonce = randomBytes(12);
+            const aad = Buffer.from("customcraft-format-v1:" + process.env.SOURCE_REVISION + ":" + part);
+            const cipher = createCipheriv("chacha20-poly1305", key, nonce, { authTagLength: 16 });
+            cipher.setAAD(aad, { plaintextLength: payload.length });
+            const encrypted = Buffer.concat([cipher.update(payload), cipher.final()]);
+            console.log("QA_SEAL_HEADER " + [part, records.length, publicKey, nonce.toString("hex"), cipher.getAuthTag().toString("hex"), encrypted.length].join(" "));
+            const hex = encrypted.toString("hex");
+            for (let i = 0; i < hex.length; i += 8192) console.log("QA_SEAL_CHUNK " + (i / 8192) + " " + hex.slice(i, i + 8192));
+            console.log("QA_SEAL_COMPLETE " + part);
+          } catch {
+            console.error("Sealed formatter failed; private source diagnostics withheld.");
+            process.exitCode = 1;
+          }
+          FORMAT
+      - name: Cleanup
+        if: always()
+        run: |
+          rm -rf application
+          rm -f "$RUNNER_TEMP/qa-format-paths" "$RUNNER_TEMP/qa-format-install.log"
