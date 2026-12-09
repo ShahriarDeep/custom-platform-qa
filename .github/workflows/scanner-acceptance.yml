@@ -76,7 +76,7 @@ jobs:
           # Check the actual socket protocol, not merely the socket inode.
           for i in $(seq 1 150); do
             kill -0 "$pid" 2>/dev/null || break
-            if test -S "$socket" && python3 -c 'import socket; s=socket.socket(socket.AF_UNIX); s.settimeout(1); s.connect("/run/clamav/clamd.ctl"); s.sendall(b"zPING\\0"); assert s.recv(32)==b"PONG\\0"' 2>/dev/null; then
+            if test -S "$socket" && python3 -c 'import socket; s=socket.socket(socket.AF_UNIX); s.settimeout(1); s.connect("/run/clamav/clamd.ctl"); s.sendall(b"zPING\0"); assert s.recv(32)==b"PONG\0"' 2>/dev/null; then
               ready=true; break
             fi
             sleep .2
