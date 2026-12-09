@@ -1,0 +1,98 @@
+name: Isolated application QA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: isolated-application-qa
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Verify required read-only source access
+        env:
+          QA_SOURCE_TOKEN: ${{ secrets.QA_SOURCE_TOKEN }}
+          QA_SOURCE_REPOSITORY: ${{ secrets.QA_SOURCE_REPOSITORY }}
+        run: |
+          if [ -z "$QA_SOURCE_TOKEN" ] || [ -z "$QA_SOURCE_REPOSITORY" ]; then
+            echo "Read-only source access has not been configured."
+            exit 1
+          fi
+      - name: Retrieve pinned private source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: ${{ secrets.QA_SOURCE_REPOSITORY }}
+          ref: '599652feac52bbb9ac5d13cf4f6e48babbcf0056'
+          token: ${{ secrets.QA_SOURCE_TOKEN }}
+          persist-credentials: false
+          fetch-depth: 1
+          path: application
+      - name: Remove source repository metadata
+        run: |
+          rm -rf application/.git
+          test ! -e application/.git
+      - name: Set up pinned runtime
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install pinned package manager
+        run: npm install --global --ignore-scripts pnpm@12.25.1
+      - name: Run private-source quality checks
+        working-directory: application
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+        shell: bash
+        run: |
+          set -eu
+          umask 077
+          logs=$(mktemp -d)
+          trap 'rm -rf "$logs"' EXIT
+          failures=0
+          stage() {
+            local label=$1
+            shift
+            if "$@" >"$logs/output" 2>&1; then
+              printf '%s: PASS\n' "$label"
+              printf '| %s | PASS |\n' "$label" >> "$GITHUB_STEP_SUMMARY"
+              return 0
+            else
+              local code=$?
+              printf '%s: FAIL (exit %s)\n' "$label" "$code"
+              printf '| %s | FAIL (%s) |\n' "$label" "$code" >> "$GITHUB_STEP_SUMMARY"
+              failures=$((failures+1))
+              return 1
+            fi
+          }
+          printf '| Stage | Result |\n|---|---|\n' >> "$GITHUB_STEP_SUMMARY"
+          stage "Frozen dependency install" pnpm install --frozen-lockfile || exit 1
+          stage "Lint" pnpm lint || true
+          stage "Formatting" pnpm format:check || true
+          stage "Type checking" pnpm typecheck || true
+          stage "API validation" pnpm api:validate || true
+          stage "API contracts" pnpm test:contracts || true
+          stage "Generated API drift" pnpm api:check-generated || true
+          if stage "Production build" pnpm build; then
+            stage "Local HTTP smoke" pnpm review:smoke || true
+          else
+            printf '| Local HTTP smoke | BLOCKED by build |\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          stage "Unit tests" pnpm test || true
+          stage "Offline regression tests" pnpm test:offline || true
+          stage "Disposable PostgreSQL acceptance" bash tests/postgres/run.sh || true
+          browser=$(command -v google-chrome || command -v chromium || true)
+          if [ -n "$browser" ]; then
+            export CHROMIUM_PATH="$browser"
+            stage "Chromium storefront fixture" pnpm review:browser || true
+          else
+            printf '| Chromium storefront fixture | BLOCKED: browser absent |\n' >> "$GITHUB_STEP_SUMMARY"
+            failures=$((failures+1))
+          fi
+          stage "Dependency audit" pnpm audit || true
+          test "$failures" -eq 0
+      - name: Remove temporary application checkout
+        if: always()
+        run: rm -rf application
