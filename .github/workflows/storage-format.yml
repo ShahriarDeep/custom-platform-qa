@@ -1,0 +1,80 @@
+name: Verify new storage acceptance scripts
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/storage-format.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: ${{ secrets.QA_SOURCE_REPOSITORY }}
+          ref: '73f2581da3b280ae963b7a6e986bcdf3a4852651'
+          token: ${{ secrets.QA_SOURCE_TOKEN }}
+          persist-credentials: false
+          fetch-depth: 1
+          path: application
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Format and test isolated acceptance scripts
+        working-directory: application
+        shell: bash
+        run: |
+          set -eu
+          umask 077
+          rm -rf .git
+          npm install -g --ignore-scripts pnpm@12.25.1 > "$RUNNER_TEMP/storage-format.log" 2>&1
+          pnpm install --frozen-lockfile >> "$RUNNER_TEMP/storage-format.log" 2>&1
+          node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync } from "node:fs";
+          import * as prettier from "prettier";
+          const paths = ["scripts/verify-hosted-storage-denial.mjs", "scripts/verify-hosted-storage-transfer.mjs"];
+          try {
+            for (let part=0; part<paths.length; part++) {
+              const path=paths[part];
+              const original=readFileSync(path,"utf8");
+              const options={...(await prettier.resolveConfig(path)),filepath:path};
+              const formatted=await prettier.format(original,options);
+              if (original.replace(/[\s,]/g,"")!==formatted.replace(/[\s,]/g,"")) throw Error("Unexpected edit");
+              let i=0,j=0;
+              const edits=[];
+              while(i<original.length || j<formatted.length) {
+                const start=i,next=j;
+                while(i<original.length && /[\s,]/.test(original[i])) i++;
+                while(j<formatted.length && /[\s,]/.test(formatted[j])) j++;
+                const before=original.slice(start,i),after=formatted.slice(next,j);
+                if(before!==after) edits.push([start,i,after]);
+                if(i===original.length && j===formatted.length) break;
+                if(original[i++]!==formatted[j++]) throw Error("Unexpected change");
+              }
+              if(edits.length>100) throw Error("Too many edits");
+              const reconstructed=edits.slice().reverse().reduce((s,[a,b,v])=>s.slice(0,a)+v+s.slice(b),original);
+              if(reconstructed!==formatted || !await prettier.check(reconstructed,options)) throw Error("Formatter verification failed");
+              writeFileSync(path,reconstructed);
+              console.log("STORAGE_FORMAT "+part+" "+JSON.stringify(edits));
+            }
+          } catch { console.error("Formatting verification failed; source withheld"); process.exitCode=1; }
+          JS
+          if pnpm exec eslint scripts/verify-hosted-storage-denial.mjs scripts/verify-hosted-storage-transfer.mjs --max-warnings 0 >> "$RUNNER_TEMP/storage-format.log" 2>&1; then
+            echo "Storage acceptance lint: PASS"
+          else
+            echo "Storage acceptance lint: FAIL"
+            exit 1
+          fi
+          node --check scripts/verify-hosted-storage-denial.mjs
+          node --check scripts/verify-hosted-storage-transfer.mjs
+          if node scripts/verify-hosted-storage-transfer.mjs >> "$RUNNER_TEMP/storage-format.log" 2>&1; then
+            echo "No-credential fail-closed test: FAIL"; exit 1
+          fi
+          grep -q 'Hosted storage acceptance failed safely at stage: configuration' "$RUNNER_TEMP/storage-format.log"
+          echo "No-credential fail-closed test: PASS"
+      - name: Cleanup
+        if: always()
+        run: rm -rf application "$RUNNER_TEMP/storage-format.log"
