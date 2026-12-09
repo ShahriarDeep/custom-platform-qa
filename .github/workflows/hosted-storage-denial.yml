@@ -1,0 +1,45 @@
+name: Hosted private Storage denial
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/hosted-storage-denial.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: ${{ secrets.QA_SOURCE_REPOSITORY }}
+          ref: 'ea0f3020248295a7f462e9f6dc09614ea42e2561'
+          token: ${{ secrets.QA_SOURCE_TOKEN }}
+          persist-credentials: false
+          fetch-depth: 1
+          path: application
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Verify real hosted Storage rejects unregistered requests
+        working-directory: application
+        shell: bash
+        run: |
+          set -eu
+          umask 077
+          rm -rf .git
+          npm install -g --ignore-scripts pnpm@12.25.1 > "$RUNNER_TEMP/storage-test.log" 2>&1
+          pnpm install --frozen-lockfile >> "$RUNNER_TEMP/storage-test.log" 2>&1
+          export QA_STORAGE_PUBLISHABLE_KEY="$(node -e 'process.stdout.write(JSON.parse(require("node:fs").readFileSync("docs/acceptance/storage-publishable-fixture.json","utf8")).publishableKey)')"
+          export QA_HOSTED_STORAGE_DENIAL=isolated-development-only
+          if node scripts/verify-hosted-storage-denial.mjs >> "$RUNNER_TEMP/storage-test.log" 2>&1; then
+            echo "Hosted Storage anonymous read, public access, upload and signing denial: PASS (24 checks)"
+          else
+            echo "Hosted Storage denial: FAIL"
+            exit 1
+          fi
+      - name: Cleanup
+        if: always()
+        run: rm -rf application "$RUNNER_TEMP/storage-test.log"
