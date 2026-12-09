@@ -28,7 +28,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: ${{ secrets.QA_SOURCE_REPOSITORY }}
-          ref: 'eaa1de2771f9e9e5e930f4aec397be82689b3ceb'
+          ref: '6522647002f8f9ccacbf4ceaba8029da670d2876'
           token: ${{ secrets.QA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
