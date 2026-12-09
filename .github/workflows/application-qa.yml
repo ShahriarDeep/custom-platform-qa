@@ -52,6 +52,86 @@ jobs:
           logs=$(mktemp -d)
           trap 'rm -rf "$logs"' EXIT
           failures=0
+          diagnose() {
+            local label=$1
+            node --input-type=module - "$label" "$logs/output" <<'QA_DIAGNOSTIC'
+          import { readFileSync, readdirSync } from "node:fs";
+          import { createHash } from "node:crypto";
+          import { relative, resolve } from "node:path";
+          const [stage, log] = process.argv.slice(2);
+          const body = readFileSync(log, "utf8").slice(0, 4000000).replace(/\x1b\[[0-9;]*m/g, "");
+          const known = [];
+          for (const dir of ["src", "tests", "scripts", "supabase", "docs", ".github"]) {
+            for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+              if (entry.isFile()) known.push(relative(process.cwd(), resolve(entry.parentPath, entry.name)));
+            }
+          }
+          known.push("package.json", "tsconfig.json", "next.config.ts", "eslint.config.mjs", "prettier.config.mjs");
+          const id = path => createHash("sha256").update(path).digest("hex").slice(0, 16);
+          const rows = new Set();
+          const add = value => { if (rows.size < 160) rows.add(value); };
+          if (stage === "Lint") {
+            const begin = body.indexOf('[{"filePath":');
+            const end = body.lastIndexOf("}]");
+            try {
+              for (const file of JSON.parse(body.slice(begin, end + 2))) {
+                const path = relative(process.cwd(), file.filePath);
+                if (!known.includes(path)) continue;
+                for (const m of file.messages || []) {
+                  const rule = typeof m.ruleId === "string" && /^[@a-z][a-z0-9@/-]{0,100}$/.test(m.ruleId) ? m.ruleId : "parse-or-other";
+                  add("lint " + id(path) + ":" + (Number.isSafeInteger(m.line) ? m.line : 0) + " " + rule);
+                }
+              }
+            } catch { add("lint: structured report unavailable"); }
+          } else if (stage === "Formatting") {
+            for (const line of body.split("\n")) {
+              const path = line.replace(/^\[warn\] /, "").trim();
+              if (known.includes(path)) add("format " + id(path));
+            }
+          } else {
+            for (const path of known) {
+              let start = 0;
+              while (true) {
+                const at = body.indexOf(path + ":", start);
+                if (at < 0) break;
+                start = at + path.length + 1;
+                const line = /^\d{1,7}/.exec(body.slice(start, start + 12));
+                if (line) add("location " + id(path) + ":" + line[0]);
+              }
+            }
+            for (const [pattern, code] of [
+              [/ERR_ASSERTION/, "assertion"],
+              [/ERR_MODULE_NOT_FOUND/, "module-not-found"],
+              [/EADDRINUSE/, "address-in-use"],
+              [/ENOENT/, "file-not-found"],
+              [/ECONNREFUSED/, "connection-refused"],
+              [/Chromium exited before startup/, "chromium-startup"],
+              [/Browser assertion timed out: home discovery/, "browser-home"],
+              [/Browser assertion timed out: gallery image loaded/, "browser-image"],
+              [/Browser assertion timed out: gallery count/, "browser-gallery-count"],
+              [/Browser assertion timed out: Chromium startup/, "browser-launch-timeout"],
+              [/DevTools connection timeout|DevTools timeout:/, "devtools-timeout"],
+              [/Browser evaluation failed:/, "browser-evaluation"],
+              [/Homepage horizontal overflow/, "browser-overflow"],
+              [/Owner-approved visual source/, "approved-source-hash"],
+              [/Local storefront did not become ready/, "http-startup"],
+              [/relation .* does not exist/, "sql-missing-relation"],
+              [/function .* does not exist/, "sql-missing-function"],
+              [/column .* does not exist/, "sql-missing-column"],
+              [/permission denied/, "permission-denied"],
+              [/violates .* constraint/, "sql-constraint"],
+              [/syntax error at or near/, "sql-syntax"],
+              [/duplicate key value/, "sql-duplicate"],
+              [/role .* does not exist/, "sql-missing-role"],
+            ]) if (pattern.test(body)) add("category " + code);
+            for (const m of body.matchAll(/QA_SQL_FAILURE_LINE:(\d{1,7})/g)) add("sql-runner-line " + m[1]);
+            const failed = body.match(/^# fail (\d{1,7})$/m);
+            if (failed) add("failed-tests " + failed[1]);
+          }
+          if (!rows.size) add("no classified diagnostics");
+          for (const row of rows) console.log("QA_DIAG " + row);
+          QA_DIAGNOSTIC
+          }
           stage() {
             local label=$1
             shift
@@ -64,12 +144,13 @@ jobs:
               printf '%s: FAIL (exit %s)\n' "$label" "$code"
               printf '| %s | FAIL (%s) |\n' "$label" "$code" >> "$GITHUB_STEP_SUMMARY"
               failures=$((failures+1))
+              diagnose "$label" || echo "QA_DIAG classification unavailable"
               return 1
             fi
           }
           printf '| Stage | Result |\n|---|---|\n' >> "$GITHUB_STEP_SUMMARY"
           stage "Frozen dependency install" pnpm install --frozen-lockfile || exit 1
-          stage "Lint" pnpm lint || true
+          stage "Lint" pnpm exec eslint . --max-warnings 0 --format json || true
           stage "Formatting" pnpm format:check || true
           stage "Type checking" pnpm typecheck || true
           stage "API validation" pnpm api:validate || true
