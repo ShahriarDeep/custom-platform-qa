@@ -50,23 +50,28 @@ jobs:
           umask 077
           fixture=$(mktemp -d)
           socket=/run/clamav/clamd.ctl
-          config=/etc/clamav/customcraft-qa.conf
+          config=/etc/clamav/clamd.conf
           db=/var/lib/clamav/customcraft-qa
           pid=
           cleanup() {
             if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
-            sudo rm -f "$config"
+            if test -f "$fixture/original.conf"; then sudo install -m 0644 "$fixture/original.conf" "$config"; fi
             sudo rm -rf "$db"
             rm -rf "$fixture"
           }
           trap cleanup EXIT
+          # Use the exact packaged config path, not an alternate filename.
           # Keep the daemon in the distribution's normal AppArmor paths.
           # This is a disposable runner; do not disable AppArmor or run as root.
           sudo install -d -m 0700 -o "$(id -u)" -g "$(id -g)" /run/clamav "$db"
           test ! -e "$socket"
           printf '%s\n' '44d88612fea8a8f36de82e1278abb02f8:68:Fixture.EICAR' > "$db/fixture.hdb"
           printf '%s\n' "DatabaseDirectory $db" "LocalSocket $socket" 'LocalSocketMode 600' 'Foreground yes' 'OfficialDatabaseOnly no' 'StreamMaxLength 3M' 'MaxScanSize 16M' 'MaxFileSize 3M' 'MaxThreads 2' 'MaxQueue 8' 'ReadTimeout 20' 'CommandReadTimeout 5' > "$fixture/clamd.conf"
+          sudo cp "$config" "$fixture/original.conf"
+          sudo chown "$(id -u):$(id -g)" "$fixture/original.conf"
           sudo install -m 0644 "$fixture/clamd.conf" "$config"
+          test -r "$config"
+          cmp "$fixture/clamd.conf" "$config"
           daemon=$(command -v clamd || true)
           if [ -z "$daemon" ]; then daemon=/usr/sbin/clamd; fi
           if [ ! -x "$daemon" ]; then echo "ClamAV executable: FAIL"; exit 1; fi
@@ -98,6 +103,15 @@ jobs:
           ]:
               if re.search(pattern, body, re.I):
                   print("SCANNER_DIAG " + code)
+          # Emit only a bounded message about the public, synthetic daemon setup.
+          # Never emit the application test log or any process environment.
+          for line in body.splitlines()[:12]:
+              if not re.search(r"error|warning|denied", line, re.I):
+                  continue
+              line = re.sub(r"/(?:home|tmp|opt|mnt|__w|runner)/\S+", "[local-path]", line)
+              line = re.sub(r"[^a-zA-Z0-9 .,:;_/'()=\-]", "?", line)
+              if len(line) <= 240:
+                  print("SCANNER_STARTUP " + line)
           print("SCANNER_DIAG log-lines=" + str(len(body.splitlines())))
           DIAG
             exit 1
