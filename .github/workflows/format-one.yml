@@ -1,0 +1,66 @@
+name: Exact acceptance-script formatting
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/format-one.yml']
+permissions:
+  contents: read
+jobs:
+  formatting:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: ${{ secrets.QA_SOURCE_REPOSITORY }}
+          ref: 'b69a65f0666038a493d67fead0fc5d425fa4724f'
+          token: ${{ secrets.QA_SOURCE_TOKEN }}
+          persist-credentials: false
+          fetch-depth: 1
+          path: application
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Calculate exact formatter edits without source disclosure
+        working-directory: application
+        shell: bash
+        run: |
+          set -eu
+          umask 077
+          rm -rf .git
+          npm install -g --ignore-scripts pnpm@12.25.1 > "$RUNNER_TEMP/format-one.log" 2>&1
+          pnpm install --frozen-lockfile >> "$RUNNER_TEMP/format-one.log" 2>&1
+          node --input-type=module <<'JS'
+          import { readFileSync } from "node:fs";
+          import * as prettier from "prettier";
+          const path = "scripts/verify-artwork-lifecycle.mjs";
+          try {
+            const original = readFileSync(path, "utf8");
+            const formatted = await prettier.format(original, { ...(await prettier.resolveConfig(path)), filepath: path });
+            if (original.replace(/[\s,]/g, "") !== formatted.replace(/[\s,]/g, "")) throw Error("Non-formatting change");
+            let i = 0, j = 0;
+            const edits = [];
+            while (i < original.length || j < formatted.length) {
+              const start = i, next = j;
+              while (i < original.length && /[\s,]/.test(original[i])) i++;
+              while (j < formatted.length && /[\s,]/.test(formatted[j])) j++;
+              const before = original.slice(start, i), after = formatted.slice(next, j);
+              if (before !== after) edits.push([start, i, after]);
+              if (i === original.length && j === formatted.length) break;
+              if (original[i++] !== formatted[j++]) throw Error("Unexpected change");
+            }
+            if (!edits.length || edits.length > 100) throw Error("Unexpected edit count");
+            const reconstructed = edits.slice().reverse().reduce((s, [a,b,v]) => s.slice(0,a)+v+s.slice(b), original);
+            if (reconstructed !== formatted || !await prettier.check(reconstructed, { ...(await prettier.resolveConfig(path)), filepath: path })) throw Error("Verification failed");
+            console.log("FORMAT_EDITS " + JSON.stringify(edits));
+            console.log("Exact formatting verified: PASS");
+          } catch {
+            console.error("Exact formatting verification failed; source withheld.");
+            process.exitCode = 1;
+          }
+          JS
+      - name: Cleanup
+        if: always()
+        run: rm -rf application "$RUNNER_TEMP/format-one.log"
