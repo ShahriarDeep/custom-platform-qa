@@ -1,5 +1,8 @@
 name: Isolated application QA
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/application-qa.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,7 +28,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: ${{ secrets.QA_SOURCE_REPOSITORY }}
-          ref: '453038f9a265783a951d31fcd8a689779c34878c'
+          ref: '2ee22b514f9c4d51ea37c800aaec0c9b72903598'
           token: ${{ secrets.QA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -45,6 +48,7 @@ jobs:
         working-directory: application
         env:
           NEXT_TELEMETRY_DISABLED: '1'
+          QA_EPHEMERAL_CHROMIUM: '1'
         shell: bash
         run: |
           set -eu
@@ -89,7 +93,19 @@ jobs:
               if (known.includes(path)) add("format " + id(path));
             }
           } else {
+            if (stage === "Local HTTP smoke" || stage === "Unit tests") {
+              for (const route of ["/", "/review", "/review/v2", "/review/v2/designs", "/review/v2/create", "/review/v2/journey", "/review/v2/tracking", "/shop", "/shop/qa-product", "/cart", "/checkout", "/help", "/account", "/admin", "/login", "/register", "/auth/session-status", "/auth/sign-in", "/auth/register", "/auth/session", "/auth/orders", "/auth/staff-dashboard", "/review/access", "/studio", "/review/studio", "/review/v2/studio"]) {
+                if (body.includes("AssertionError [ERR_ASSERTION]: " + route + "\n")) add("route " + id(route));
+              }
+            }
             for (const path of known) {
+              for (const line of body.split("\n")) {
+                const at = line.indexOf(path + "(");
+                if (at >= 0) {
+                  const m = /^(\d{1,7}),(\d{1,7})\): error TS(\d{4,5}):/.exec(line.slice(at + path.length + 1));
+                  if (m) add("type " + id(path) + ":" + m[1] + " TS" + m[3]);
+                }
+              }
               let start = 0;
               while (true) {
                 const at = body.indexOf(path + ":", start);
