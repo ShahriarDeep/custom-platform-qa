@@ -10,12 +10,12 @@ jobs:
   scanner:
     if: github.actor == github.repository_owner && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: ${{ secrets.QA_SOURCE_REPOSITORY }}
-          ref: '772a2707cd8d0c6dcd15c907aedcb93c97869f63'
+          ref: 'b69a65f0666038a493d67fead0fc5d425fa4724f'
           token: ${{ secrets.QA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -138,7 +138,24 @@ jobs:
           DIAG
             exit 1
           fi
-          echo "Scope: real daemon with fixture signature; production signature freshness and managed Storage remain unverified."
+          if QA_LOCAL_SCANNER=1 bash tests/postgres/run.sh > "$fixture/lifecycle.log" 2>&1; then
+            echo "Integrated artwork byte lifecycle and quotation linkage: PASS"
+          else
+            echo "Integrated artwork byte lifecycle and quotation linkage: FAIL"
+            python3 - "$fixture/lifecycle.log" <<'DIAG'
+          import pathlib, re, sys
+          body = pathlib.Path(sys.argv[1]).read_text(errors="replace")
+          for m in re.finditer(r"verify-artwork-lifecycle\.mjs:(\d+):\d+", body):
+              print("LIFECYCLE_DIAG test-line=" + m.group(1))
+          for m in re.finditer(r"QA_SQL_FAILURE_LINE:(\d+)", body):
+              print("LIFECYCLE_DIAG database-runner-line=" + m.group(1))
+          for marker, label in [("AssertionError", "assertion"), ("permission denied", "permission"), ("ECONNREFUSED", "connection"), ("ERR_MODULE_NOT_FOUND", "module"), ("duplicate key", "unique-constraint"), ("SyntaxError", "syntax")]:
+              if marker in body:
+                  print("LIFECYCLE_DIAG " + label)
+          DIAG
+            exit 1
+          fi
+          echo "Scope: actual daemon, actual disposable PostgreSQL, simulated Storage gateway with real bytes. Production signature freshness and hosted Storage remain unverified."
       - name: Remove private checkout and logs
         if: always()
         run: |
