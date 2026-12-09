@@ -1,0 +1,36 @@
+name: Runner readiness
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/readiness.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  readiness:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check standard runner
+        run: |
+          echo "Standard Linux QA runner available."
+          node --version
+          docker --version
+      - name: Check project runtime
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Check pinned package manager
+        run: |
+          npm install --global --ignore-scripts pnpm@12.25.1
+          pnpm --version
+      - name: Check installed browser
+        run: |
+          if command -v google-chrome >/dev/null; then
+            google-chrome --version
+          elif command -v chromium >/dev/null; then
+            chromium --version
+          else
+            echo "No installed Chromium browser found."
+          fi
