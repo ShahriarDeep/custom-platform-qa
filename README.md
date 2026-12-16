@@ -9,7 +9,7 @@ Only manually authorized private-source testing or a runner-readiness check is i
 1. In this repository, open **Settings → Secrets and variables → Actions**.
 2. Add an Actions secret named `CUSTOM_PLATFORM_READ_TOKEN`.
 3. The secret must be a fine-grained GitHub token scoped only to `ShahriarDeep/custom-platform`, with **Contents: read-only** access. Do not use a broad personal token.
-4. Open **Actions → Private Custom Platform QA → Run workflow** and run it manually.
+4. Open **Actions → Private Custom Platform QA → Run workflow** and run it manually. The workflow also runs automatically when the QA harness's `main` branch is updated.
 
 The workflow checks out the fixed branch `feat/protected-owner-authority` from the private source repository and runs its existing CI checks. It does not deploy, publish artifacts, or write to the source repository. The token is passed only to the checkout action and is not printed.
 
