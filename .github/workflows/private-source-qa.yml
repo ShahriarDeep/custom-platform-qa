@@ -57,6 +57,12 @@ jobs:
         working-directory: source
         run: pnpm install --frozen-lockfile
 
+      - name: Diagnose exact Prettier output
+        working-directory: source
+        run: |
+          pnpm exec prettier --write src/lib/auth/managed-identity.ts
+          git diff -- src/lib/auth/managed-identity.ts
+
       - name: Lint, formatting and type checks
         working-directory: source
         run: |
