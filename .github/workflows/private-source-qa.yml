@@ -2,6 +2,8 @@ name: Private Custom Platform QA
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
