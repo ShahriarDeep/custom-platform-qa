@@ -1,16 +1,13 @@
 # Isolated quality assurance
 
-A temporary software-development and testing harness. The application source, history, brand assets and commercial documentation remain in the original private repository. No deployments, production credentials, live database access or public build artifacts are configured here.
+This public repository is a test harness only. Application source, history, assets and commercial documentation stay in the original private repository. Do not commit source code, credentials, customer data, build artifacts or private logs here.
 
-Only manually authorized private-source testing or a runner-readiness check is intended. Do not add application secrets, customer records or production data.
+## Manual consolidated acceptance
 
-## Running private-source QA
+All source-bearing workflows use manual dispatch and require the exact reviewed 40-character private application commit SHA. Default SHA is the most recent recorded implementation checkpoint; replace it with the final reviewed candidate when running acceptance. No workflow deploys to Vercel or modifies the source repository. The main private repository retains its normal CI.
 
-1. In this repository, open **Settings → Secrets and variables → Actions**.
-2. Add an Actions secret named `CUSTOM_PLATFORM_READ_TOKEN`.
-3. The secret must be a fine-grained GitHub token scoped only to `ShahriarDeep/custom-platform`, with **Contents: read-only** access. Do not use a broad personal token.
-4. Open **Actions → Private Custom Platform QA → Run workflow** and run it manually. The workflow also runs automatically when the QA harness's `main` branch is updated.
+Use the existing configured read-only source access. The primary workflow uses `CUSTOM_PLATFORM_READ_TOKEN`; specialized workflows retain their existing `QA_SOURCE_TOKEN` and `QA_SOURCE_REPOSITORY` configuration. Do not add a broad token or production credentials. Checkout has persist-credentials disabled.
 
-The workflow checks out the fixed branch `feat/protected-owner-authority` from the private source repository and runs its existing CI checks. It does not deploy, publish artifacts, or write to the source repository. The token is passed only to the checkout action and is not printed.
+Run **Private Custom Platform QA** for lint, formatting, types, API contracts, build, unit/offline/smoke tests, isolated database acceptance, dependency audit and secret scan. Run **Isolated application QA** for the additional Chromium storefront fixture and sanitized diagnostics. Run **Isolated scanner acceptance**, **Hosted private Storage denial**, and **Verify new storage acceptance scripts** against the same exact candidate where applicable. Runner readiness is separate and does not establish application correctness.
 
-Do not add production credentials, database secrets, customer data, or application source to this public QA repository.
+A successful historical run does not verify newer source. Record exact tested SHA, stage results and hosted acceptance separately. Finish Phase 1 before enabling external payment or commercial services. Automatic Vercel builds remain paused during development; consolidated protected staging deployment follows passing acceptance.

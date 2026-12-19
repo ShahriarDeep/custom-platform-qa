@@ -2,8 +2,12 @@ name: Private Custom Platform QA
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
+    inputs:
+      source_sha:
+        description: 'Exact reviewed private application commit (40 lowercase hex characters)'
+        required: true
+        type: string
+        default: '4699d6ee3e5880ffd8c0e775534d32fba783e839'
 
 permissions:
   contents: read
@@ -14,11 +18,21 @@ concurrency:
 
 jobs:
   verify:
+    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
+      - name: Validate exact source commit
+        env:
+          QA_SOURCE_SHA: ${{ inputs.source_sha }}
+        shell: bash
+        run: |
+          if [[ ! "$QA_SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "::error::Supply a full reviewed application commit SHA."
+            exit 1
+          fi
       - name: Checkout QA harness
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
@@ -35,7 +49,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: ShahriarDeep/custom-platform
-          ref: 62061dd9c98d95b8abe05347717c4b3637bbfcfa
+          ref: ${{ inputs.source_sha }}
           token: ${{ secrets.CUSTOM_PLATFORM_READ_TOKEN }}
           path: source
           fetch-depth: 0
@@ -76,6 +90,8 @@ jobs:
         run: |
           pnpm build
           pnpm test
+          pnpm test:offline
+          pnpm review:smoke
 
       - name: Verify isolated PostgreSQL acceptance
         working-directory: source

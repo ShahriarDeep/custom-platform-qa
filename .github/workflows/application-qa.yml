@@ -1,9 +1,13 @@
 name: Isolated application QA
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/application-qa.yml']
   workflow_dispatch:
+    inputs:
+      source_sha:
+        description: 'Exact reviewed private application commit (40 lowercase hex characters)'
+        required: true
+        type: string
+        default: '4699d6ee3e5880ffd8c0e775534d32fba783e839'
+
 permissions:
   contents: read
 concurrency:
@@ -15,6 +19,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
+      - name: Validate exact source commit
+        env:
+          QA_SOURCE_SHA: ${{ inputs.source_sha }}
+        shell: bash
+        run: |
+          if [[ ! "$QA_SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "::error::Supply a full reviewed application commit SHA."
+            exit 1
+          fi
       - name: Verify required read-only source access
         env:
           QA_SOURCE_TOKEN: ${{ secrets.QA_SOURCE_TOKEN }}
@@ -28,7 +41,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: ${{ secrets.QA_SOURCE_REPOSITORY }}
-          ref: '54c009db80eb096b92d5321e6e5fb275b653d669'
+          ref: ${{ inputs.source_sha }}
           token: ${{ secrets.QA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
