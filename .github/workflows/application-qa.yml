@@ -10,7 +10,7 @@ on:
         description: 'Exact reviewed private application commit (40 lowercase hex characters)'
         required: true
         type: string
-        default: '777743523fa43e5b8c5afa7ee772e693bbe41eda'
+        default: 'ded58aa2b56d01bd2be7cea614af331a01be2cbe'
 
 permissions:
   contents: read
@@ -25,7 +25,7 @@ jobs:
     steps:
       - name: Validate exact source commit
         env:
-          QA_SOURCE_SHA: ${{ inputs.source_sha || '777743523fa43e5b8c5afa7ee772e693bbe41eda' }}
+          QA_SOURCE_SHA: ${{ inputs.source_sha || 'ded58aa2b56d01bd2be7cea614af331a01be2cbe' }}
         shell: bash
         run: |
           if [[ ! "$QA_SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]; then
@@ -34,8 +34,8 @@ jobs:
           fi
       - name: Verify required read-only source access
         env:
-          QA_SOURCE_TOKEN: ${{ secrets.QA_SOURCE_TOKEN }}
-          QA_SOURCE_REPOSITORY: ${{ secrets.QA_SOURCE_REPOSITORY }}
+          QA_SOURCE_TOKEN: ${{ secrets.CUSTOM_PLATFORM_READ_TOKEN || secrets.QA_SOURCE_TOKEN }}
+          QA_SOURCE_REPOSITORY: ShahriarDeep/custom-platform
         run: |
           if [ -z "$QA_SOURCE_TOKEN" ] || [ -z "$QA_SOURCE_REPOSITORY" ]; then
             echo "Read-only source access has not been configured."
@@ -44,9 +44,9 @@ jobs:
       - name: Retrieve pinned private source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          repository: ${{ secrets.QA_SOURCE_REPOSITORY }}
-          ref: ${{ inputs.source_sha || '777743523fa43e5b8c5afa7ee772e693bbe41eda' }}
-          token: ${{ secrets.QA_SOURCE_TOKEN }}
+          repository: ShahriarDeep/custom-platform
+          ref: ${{ inputs.source_sha || 'ded58aa2b56d01bd2be7cea614af331a01be2cbe' }}
+          token: ${{ secrets.CUSTOM_PLATFORM_READ_TOKEN || secrets.QA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
           path: application
