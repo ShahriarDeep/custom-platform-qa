@@ -10,7 +10,7 @@ on:
         description: 'Exact reviewed private application commit (40 lowercase hex characters)'
         required: true
         type: string
-        default: 'b7dfb835874f4be2daef2d8c08ea87b94a295712'
+        default: '15f258dd676744ece1f5f6c584024633c4e487ec'
 
 permissions:
   contents: read
@@ -25,7 +25,7 @@ jobs:
     steps:
       - name: Validate exact source commit
         env:
-          QA_SOURCE_SHA: ${{ inputs.source_sha || 'b7dfb835874f4be2daef2d8c08ea87b94a295712' }}
+          QA_SOURCE_SHA: ${{ inputs.source_sha || '15f258dd676744ece1f5f6c584024633c4e487ec' }}
         shell: bash
         run: |
           if [[ ! "$QA_SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]; then
@@ -45,7 +45,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: ShahriarDeep/custom-platform
-          ref: ${{ inputs.source_sha || 'b7dfb835874f4be2daef2d8c08ea87b94a295712' }}
+          ref: ${{ inputs.source_sha || '15f258dd676744ece1f5f6c584024633c4e487ec' }}
           token: ${{ secrets.CUSTOM_PLATFORM_READ_TOKEN || secrets.QA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
