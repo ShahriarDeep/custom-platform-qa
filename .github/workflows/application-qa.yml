@@ -1,12 +1,16 @@
 name: Isolated application QA
 on:
+  # Explicit owner-authorized workflow update runs this exact pinned source.
+  push:
+    branches: [main]
+    paths: ['.github/workflows/application-qa.yml']
   workflow_dispatch:
     inputs:
       source_sha:
         description: 'Exact reviewed private application commit (40 lowercase hex characters)'
         required: true
         type: string
-        default: '4699d6ee3e5880ffd8c0e775534d32fba783e839'
+        default: '777743523fa43e5b8c5afa7ee772e693bbe41eda'
 
 permissions:
   contents: read
@@ -21,7 +25,7 @@ jobs:
     steps:
       - name: Validate exact source commit
         env:
-          QA_SOURCE_SHA: ${{ inputs.source_sha }}
+          QA_SOURCE_SHA: ${{ inputs.source_sha || '777743523fa43e5b8c5afa7ee772e693bbe41eda' }}
         shell: bash
         run: |
           if [[ ! "$QA_SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]; then
@@ -41,7 +45,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: ${{ secrets.QA_SOURCE_REPOSITORY }}
-          ref: ${{ inputs.source_sha }}
+          ref: ${{ inputs.source_sha || '777743523fa43e5b8c5afa7ee772e693bbe41eda' }}
           token: ${{ secrets.QA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
