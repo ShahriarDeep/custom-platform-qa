@@ -10,7 +10,7 @@ on:
         description: 'Exact reviewed private application commit (40 lowercase hex characters)'
         required: true
         type: string
-        default: 'ded58aa2b56d01bd2be7cea614af331a01be2cbe'
+        default: 'c15e25cc499e40e8503f58314b89329454a04967'
 
 permissions:
   contents: read
@@ -25,7 +25,7 @@ jobs:
     steps:
       - name: Validate exact source commit
         env:
-          QA_SOURCE_SHA: ${{ inputs.source_sha || 'ded58aa2b56d01bd2be7cea614af331a01be2cbe' }}
+          QA_SOURCE_SHA: ${{ inputs.source_sha || 'c15e25cc499e40e8503f58314b89329454a04967' }}
         shell: bash
         run: |
           if [[ ! "$QA_SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]; then
@@ -45,7 +45,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: ShahriarDeep/custom-platform
-          ref: ${{ inputs.source_sha || 'ded58aa2b56d01bd2be7cea614af331a01be2cbe' }}
+          ref: ${{ inputs.source_sha || 'c15e25cc499e40e8503f58314b89329454a04967' }}
           token: ${{ secrets.CUSTOM_PLATFORM_READ_TOKEN || secrets.QA_SOURCE_TOKEN }}
           persist-credentials: false
           fetch-depth: 1
@@ -161,6 +161,17 @@ jobs:
             for (const m of body.matchAll(/QA_BROWSER_STATE:([0-9:]{5,40})/g)) add("browser-state " + m[1]);
             for (const m of body.matchAll(/QA_BROWSER_EXCEPTION:(ReferenceError|TypeError|SyntaxError|RangeError|Error):(\d{1,7}):(\d{1,7})/g)) add("browser-exception " + m[1] + ":" + m[2] + ":" + m[3]);
             for (const m of body.matchAll(/Browser navigation error: (net::ERR_[A-Z0-9_]{1,80}|unknown)/g)) add("browser-navigation " + m[1]);
+            if (stage === "Disposable PostgreSQL acceptance") {
+              for (const line of body.split("\n")) {
+                if (!/\bERROR:/.test(line)) continue;
+                const error=line.split("ERROR:").at(-1).trim();
+                add("sql-error "+createHash("sha256").update(error).digest("hex").slice(0,16));
+                for (const marker of ["Initial sessions failed","Elevation failed","Authorized provisioning failed","Privilege escalation accepted","Admin management boundary failed","New staff session failed","Suspension/revision fence failed","Restoration failed","Runtime has direct profile mutation","AAL1 accepted"]) if(error===marker) add("sql-test "+marker);
+              }
+            }
+            if (stage === "Dependency audit") {
+              for (const m of body.matchAll(/GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}|CVE-\d{4}-\d{4,10}/gi)) add("advisory "+m[0]);
+            }
             const failed = body.match(/^# fail (\d{1,7})$/m);
             if (failed) add("failed-tests " + failed[1]);
           }
@@ -187,7 +198,53 @@ jobs:
           printf '| Stage | Result |\n|---|---|\n' >> "$GITHUB_STEP_SUMMARY"
           stage "Frozen dependency install" pnpm install --frozen-lockfile || exit 1
           stage "Lint" pnpm exec eslint . --max-warnings 0 --format json || true
-          stage "Formatting" pnpm format:check || true
+          if ! stage "Formatting" pnpm format:check; then
+            node --input-type=module <<'QA_FORMAT'
+          import { readFileSync, readdirSync } from "node:fs";
+          import { createHash } from "node:crypto";
+          import { relative, resolve } from "node:path";
+          import * as prettier from "prettier";
+          const digest = (s) => createHash("sha256").update(s).digest("hex");
+          const paths = ["package.json","tsconfig.json","next.config.ts","eslint.config.mjs","prettier.config.mjs"];
+          for (const dir of ["src","tests",".github/workflows","scripts"]) {
+            for (const entry of readdirSync(dir,{recursive:true,withFileTypes:true})) {
+              if(entry.isFile()) paths.push(relative(process.cwd(), resolve(entry.parentPath,entry.name)));
+            }
+          }
+          // The diff may contain only formatting characters, never source tokens.
+          const allowed = /[\s,;()"'\\]/u;
+          let count=0;
+          for(const path of paths) {
+            try {
+              const info=await prettier.getFileInfo(path,{ignorePath:".prettierignore"});
+              if(info.ignored || !info.inferredParser) continue;
+              const original=readFileSync(path,"utf8");
+              if(original.length>1000000) continue;
+              const config={...(await prettier.resolveConfig(path)),filepath:path};
+              const formatted=await prettier.format(original,config);
+              if(original===formatted) continue;
+              let i=0,j=0,edits=[],compatible=true;
+              while(i<original.length||j<formatted.length) {
+                const a=i,b=j;
+                while(i<original.length&&allowed.test(original[i])) i++;
+                while(j<formatted.length&&allowed.test(formatted[j])) j++;
+                const before=original.slice(a,i),after=formatted.slice(b,j);
+                if(before!==after) edits.push([a,i,after]);
+                if(i===original.length&&j===formatted.length) break;
+                if(original[i++]!==formatted[j++]) {compatible=false;break;}
+              }
+              const id=digest(path).slice(0,16);
+              if(!compatible||edits.length>15000) {console.log("QA_FORMAT_WITHHELD "+id);continue;}
+              const rebuilt=edits.reduceRight((s,[a,b,v])=>s.slice(0,a)+v+s.slice(b),original);
+              if(rebuilt!==formatted||!await prettier.check(rebuilt,config)) {console.log("QA_FORMAT_WITHHELD "+id);continue;}
+              const data=Buffer.from(JSON.stringify(edits)).toString("base64");
+              for(let n=0;n<data.length;n+=6000) console.log("QA_FORMAT_PATCH "+id+" "+digest(original)+" "+digest(formatted)+" "+(n/6000)+" "+data.slice(n,n+6000));
+              count++;
+            } catch { /* No source or provider error is written to public logs. */ }
+          }
+          console.log("QA_FORMAT_COUNT "+count);
+          QA_FORMAT
+          fi
           stage "Type checking" pnpm typecheck || true
           stage "API validation" pnpm api:validate || true
           stage "API contracts" pnpm test:contracts || true
